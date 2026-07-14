@@ -21,6 +21,7 @@
 .. |Any| replace:: :obj:`~typing.Any`
 .. |str| replace:: :class:`str`
 .. |int| replace:: :class:`int`
+.. |float| replace:: :class:`float`
 .. |bool| replace:: :class:`bool`
 .. |tuple| replace:: :class:`tuple`
 .. |namedtuple| replace:: :func:`namedtuple<collections.namedtuple>`
@@ -284,6 +285,8 @@ class Logger:
         enqueue=_defaults.LOGURU_ENQUEUE,
         context=_defaults.LOGURU_CONTEXT,
         catch=_defaults.LOGURU_CATCH,
+        throttle=_defaults.LOGURU_THROTTLE,
+        dedup=_defaults.LOGURU_DEDUP,
         **kwargs
     ):
         r"""Add a handler sending log messages to a sink adequately configured.
@@ -326,6 +329,20 @@ class Logger:
             Whether errors occurring while sink handles logs messages should be automatically
             caught. If ``True``, an exception message is displayed on |sys.stderr| but the exception
             is not propagated to the caller, preventing your app to crash.
+        throttle : |float|, optional
+            If set, rate-limits repeated messages using per-message exponential backoff. Messages
+            sharing the same text and level are counted, and only the 1st, 2nd, 4th, 8th, ...
+            occurrence is emitted while the rest are dropped. The ``throttle`` value is a
+            ``min_interval`` in seconds: regardless of the backoff, a repeat is still emitted once
+            at least that many seconds have elapsed since the previous emit, ensuring a persistent
+            event is never silenced for too long. If ``None``, throttling is disabled.
+        dedup : |float|, optional
+            If set, collapses consecutive repeats of a message into a single summary line. The first
+            occurrence is emitted immediately; subsequent identical messages (same text and level)
+            are suppressed and counted. Once the message has been quiet for ``dedup`` seconds, a
+            summary such as ``"... (repeated 3 times)."`` is emitted. This relies on in-memory timers
+            and therefore cannot be combined with ``enqueue=True`` and a multiprocessing ``context``.
+            If ``None``, deduplication is disabled.
         **kwargs
             Additional parameters that are only valid to configure a coroutine or file sink (see
             below).
@@ -832,6 +849,17 @@ class Logger:
         >>> stream_object = RandomStream(seed=12345, threshold=0.25)
         >>> logger.add(stream_object, level="INFO")
         """
+        
+        # fail fast if the enqueue is enabled to avoid the issues with the multiprocessing as dedup assumes it to be single process
+        if dedup is not None and enqueue and context is not None:
+            raise ValueError(
+                "Cannot use 'dedup' together with 'enqueue=True' and a multiprocessing "
+                "'context'. The deduplication feature relies on in-memory timers and locks "
+                "that cannot be shared or transferred across process boundaries, so repeat "
+                "counts and pending summaries would be lost or corrupted if the handler is "
+                "recreated in a different process."
+            )
+
         with self._core.lock:
             handler_id = self._core.handlers_count
             self._core.handlers_count += 1
@@ -1056,6 +1084,8 @@ class Logger:
                 error_interceptor=error_interceptor,
                 exception_formatter=exception_formatter,
                 levels_ansi_codes=self._core.levels_ansi_codes,
+                throttle=throttle,
+                dedup=dedup,
             )
 
             handlers = self._core.handlers.copy()

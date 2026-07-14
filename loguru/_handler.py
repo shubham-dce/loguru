@@ -8,6 +8,9 @@ from threading import Thread
 
 from ._colorizer import Colorizer
 from ._locks_machinery import create_handler_lock
+from ._record_key import get_record_key
+from ._throttle import Throttle
+from ._dedup import Deduplicator
 
 
 def prepare_colored_format(format_, ansi_level):
@@ -45,7 +48,9 @@ class Handler:
         error_interceptor,
         exception_formatter,
         id_,
-        levels_ansi_codes
+        levels_ansi_codes,
+        throttle,
+        dedup,
     ):
         self._name = name
         self._sink = sink
@@ -61,6 +66,10 @@ class Handler:
         self._exception_formatter = exception_formatter
         self._id = id_
         self._levels_ansi_codes = levels_ansi_codes  # Warning, reference shared among handlers
+
+        self._throttle = Throttle(min_interval=throttle) if throttle is not None else None
+        self._dedup = Deduplicator(emit_summary=self._emit_dedup_summary, flush_delay=dedup) if dedup is not None else None
+        self._dedup_context = {}
 
         self._decolorized_format = None
         self._precolorized_formats = {}
@@ -133,77 +142,122 @@ class Handler:
                 if not self._filter(record):
                     return
 
-            if self._is_formatter_dynamic:
-                dynamic_format = self._formatter(record)
+            # Throttling and deduplication both key off the same record identity
+            # (message + level), so compute it once and share it.
+            if self._throttle is not None or self._dedup is not None:
+                key = get_record_key(record)
 
-            formatter_record = record.copy()
-
-            if not record["exception"]:
-                formatter_record["exception"] = ""
-            else:
-                type_, value, tb = record["exception"]
-                formatter = self._exception_formatter
-                lines = formatter.format_exception(type_, value, tb, from_decorator=from_decorator)
-                formatter_record["exception"] = "".join(lines)
-
-            if colored_message is not None and colored_message.stripped != record["message"]:
-                colored_message = None
-
-            if is_raw:
-                if colored_message is None or not self._colorize:
-                    formatted = record["message"]
-                else:
-                    ansi_level = self._levels_ansi_codes[level_id]
-                    formatted = colored_message.colorize(ansi_level)
-            elif self._is_formatter_dynamic:
-                if not self._colorize:
-                    precomputed_format = self._memoize_dynamic_format(dynamic_format)
-                    formatted = self._format_record(precomputed_format, formatter_record)
-                elif colored_message is None:
-                    ansi_level = self._levels_ansi_codes[level_id]
-                    _, precomputed_format = self._memoize_dynamic_format(dynamic_format, ansi_level)
-                    formatted = self._format_record(precomputed_format, formatter_record)
-                else:
-                    ansi_level = self._levels_ansi_codes[level_id]
-                    formatter, precomputed_format = self._memoize_dynamic_format(
-                        dynamic_format, ansi_level
-                    )
-                    coloring_message = formatter.make_coloring_message(
-                        record["message"], ansi_level=ansi_level, colored_message=colored_message
-                    )
-                    formatter_record["message"] = coloring_message
-                    formatted = self._format_record(precomputed_format, formatter_record)
-
-            else:
-                if not self._colorize:
-                    precomputed_format = self._decolorized_format
-                    formatted = self._format_record(precomputed_format, formatter_record)
-                elif colored_message is None:
-                    ansi_level = self._levels_ansi_codes[level_id]
-                    precomputed_format = self._precolorized_formats[level_id]
-                    formatted = self._format_record(precomputed_format, formatter_record)
-                else:
-                    ansi_level = self._levels_ansi_codes[level_id]
-                    precomputed_format = self._precolorized_formats[level_id]
-                    coloring_message = self._formatter.make_coloring_message(
-                        record["message"], ansi_level=ansi_level, colored_message=colored_message
-                    )
-                    formatter_record["message"] = coloring_message
-                    formatted = self._format_record(precomputed_format, formatter_record)
-
-            if self._serialize:
-                formatted = self._serialize_record(formatted, record)
-
-            str_record = Message(formatted)
-            str_record.record = record
-
-            with self._protected_lock():
-                if self._stopped:
+                # Throttling: drop this occurrence if the exponential backoff (or
+                # min_interval) says it should be suppressed.
+                if self._throttle is not None and not self._throttle.allow(key):
                     return
-                if self._enqueue:
-                    self._queue.put(str_record)
-                else:
-                    self._sink.write(str_record)
+
+                if self._dedup is not None:
+                    # Remember the latest record for this key so the eventual
+                    # summary can be formatted like the original message.
+                    self._dedup_context[key] = (record, level_id, from_decorator, is_raw, colored_message,)
+
+                    # Repeats are suppressed here; only the first occurrence of a
+                    # cycle falls through to be emitted immediately.
+                    if not self._dedup.process(key):
+                        return # suppressed, count incremented
+
+            self._emit_formatted(record, level_id, from_decorator, is_raw, colored_message)
+        except Exception:
+            if not self._error_interceptor.should_catch():
+                raise
+            self._error_interceptor.print(record)
+
+    def _emit_formatted(self, record, level_id, from_decorator, is_raw, colored_message):
+        if self._is_formatter_dynamic:
+            dynamic_format = self._formatter(record)
+
+        formatter_record = record.copy()
+
+        if not record["exception"]:
+            formatter_record["exception"] = ""
+        else:
+            type_, value, tb = record["exception"]
+            formatter = self._exception_formatter
+            lines = formatter.format_exception(type_, value, tb, from_decorator=from_decorator)
+            formatter_record["exception"] = "".join(lines)
+
+        if colored_message is not None and colored_message.stripped != record["message"]:
+            colored_message = None
+
+        if is_raw:
+            if colored_message is None or not self._colorize:
+                formatted = record["message"]
+            else:
+                ansi_level = self._levels_ansi_codes[level_id]
+                formatted = colored_message.colorize(ansi_level)
+        elif self._is_formatter_dynamic:
+            if not self._colorize:
+                precomputed_format = self._memoize_dynamic_format(dynamic_format)
+                formatted = self._format_record(precomputed_format, formatter_record)
+            elif colored_message is None:
+                ansi_level = self._levels_ansi_codes[level_id]
+                _, precomputed_format = self._memoize_dynamic_format(dynamic_format, ansi_level)
+                formatted = self._format_record(precomputed_format, formatter_record)
+            else:
+                ansi_level = self._levels_ansi_codes[level_id]
+                formatter, precomputed_format = self._memoize_dynamic_format(
+                    dynamic_format, ansi_level
+                )
+                coloring_message = formatter.make_coloring_message(
+                    record["message"], ansi_level=ansi_level, colored_message=colored_message
+                )
+                formatter_record["message"] = coloring_message
+                formatted = self._format_record(precomputed_format, formatter_record)
+
+        else:
+            if not self._colorize:
+                precomputed_format = self._decolorized_format
+                formatted = self._format_record(precomputed_format, formatter_record)
+            elif colored_message is None:
+                ansi_level = self._levels_ansi_codes[level_id]
+                precomputed_format = self._precolorized_formats[level_id]
+                formatted = self._format_record(precomputed_format, formatter_record)
+            else:
+                ansi_level = self._levels_ansi_codes[level_id]
+                precomputed_format = self._precolorized_formats[level_id]
+                coloring_message = self._formatter.make_coloring_message(
+                    record["message"], ansi_level=ansi_level, colored_message=colored_message
+                )
+                formatter_record["message"] = coloring_message
+                formatted = self._format_record(precomputed_format, formatter_record)
+
+        if self._serialize:
+            formatted = self._serialize_record(formatted, record)
+
+        str_record = Message(formatted)
+        str_record.record = record
+
+        with self._protected_lock():
+            if self._stopped:
+                return
+            if self._enqueue:
+                self._queue.put(str_record)
+            else:
+                self._sink.write(str_record)
+
+    def _emit_dedup_summary(self, key, count):
+        # Callback invoked by the Deduplicator (on its timer thread) once a key
+        # has been quiet for flush_delay seconds and repeats were suppressed.
+        context = self._dedup_context.pop(key, None)
+        if context is None:
+            return
+
+        record, level_id, from_decorator, is_raw, colored_message = context
+
+        # Reuse the original record but replace the message with a summary line.
+        # The summary is emitted as a plain (non-raw) message with no colored
+        # message so it is formatted like a normal log line.
+        summary_record = record.copy()
+        summary_record["message"] = "{} (repeated {} times).".format(record["message"], count)
+
+        try:
+            self._emit_formatted(summary_record, level_id, from_decorator, False, None)
         except Exception:
             if not self._error_interceptor.should_catch():
                 raise
@@ -221,6 +275,11 @@ class Handler:
                     self._queue.close()
 
             self._sink.stop()
+
+        # Cancel any pending deduplication flush timers so no summary fires
+        # after the handler has been stopped and no daemon timer is left behind.
+        if self._dedup is not None:
+            self._dedup._cancel_all()
 
     def complete_queue(self):
         if not self._enqueue:

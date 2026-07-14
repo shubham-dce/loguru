@@ -142,6 +142,8 @@ class BasicHandlerConfig(TypedDict, total=False):
     diagnose: bool
     enqueue: bool
     catch: bool
+    throttle: Optional[float]
+    dedup: Optional[float]
 
 class FileHandlerConfig(TypedDict, total=False):
     sink: Union[str, PathLikeStr]
@@ -175,6 +177,8 @@ class FileHandlerConfig(TypedDict, total=False):
     newline: Optional[str]
     closefd: bool
     opener: Optional[StandardOpener]
+    throttle: Optional[float]
+    dedup: Optional[float]
 
 class AsyncHandlerConfig(TypedDict, total=False):
     sink: Callable[[Message], Awaitable[None]]
@@ -189,6 +193,8 @@ class AsyncHandlerConfig(TypedDict, total=False):
     catch: bool
     context: Optional[Union[str, BaseContext]]
     loop: Optional[AbstractEventLoop]
+    throttle: Optional[float]
+    dedup: Optional[float]
 
 HandlerConfig = Union[BasicHandlerConfig, FileHandlerConfig, AsyncHandlerConfig]
 
@@ -215,7 +221,9 @@ class Logger:
         diagnose: bool = ...,
         enqueue: bool = ...,
         context: Optional[Union[str, BaseContext]] = ...,
-        catch: bool = ...
+        catch: bool = ...,
+        throttle: Optional[float] = ...,
+        dedup: Optional[float] = ...
     ) -> int: ...
     @overload
     def add(
@@ -232,7 +240,9 @@ class Logger:
         enqueue: bool = ...,
         catch: bool = ...,
         context: Optional[Union[str, BaseContext]] = ...,
-        loop: Optional[AbstractEventLoop] = ...
+        loop: Optional[AbstractEventLoop] = ...,
+        throttle: Optional[float] = ...,
+        dedup: Optional[float] = ...
     ) -> int: ...
     @overload
     def add(
@@ -270,6 +280,8 @@ class Logger:
         newline: Optional[str] = ...,
         closefd: bool = ...,
         opener: Optional[StandardOpener] = ...,
+        throttle: Optional[float] = ...,
+        dedup: Optional[float] = ...,
     ) -> int: ...
     def remove(self, handler_id: Optional[int] = ...) -> None: ...
     def complete(self) -> AwaitableCompleter: ...
