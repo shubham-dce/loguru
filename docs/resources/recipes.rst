@@ -198,6 +198,36 @@ Finally, more advanced control over handler's level can be achieved by using a c
 
 Also, note that if the default handler configuration, such as the default level, does not suit your needs, it can be adjusted :ref:`through environment variables <env>`.
 
+.. _reducing-noise-from-repeated-messages:
+
+Reducing noise from repeated log messages
+------------------------------------------
+
+A call site that logs the same message inside a tight loop (a failing retry, a flapping connection, ...) can quickly flood a sink with near-identical lines. Loguru offers two complementary handler options to tame such noise. Both consider two messages "the same" when they share the same formatted text **and** the same level.
+
+The ``throttle`` argument rate-limits repeats using per-message exponential backoff. Only the 1st, 2nd, 4th, 8th, 16th, ... occurrence of a message is emitted; the rest are dropped. The value is a minimum interval in seconds acting as a safety valve: even if the backoff would suppress an occurrence, it is still emitted once that many seconds have elapsed since the previous one, so a persistent problem is never silenced for too long::
+
+    # Emit repeats with exponential backoff, but never stay silent for more than 5 seconds.
+    logger.add(sys.stderr, throttle=5.0)
+
+    for _ in range(1000):
+        logger.warning("Connection refused, retrying...")  # Only a handful of lines are printed.
+
+The ``dedup`` argument instead collapses a burst of repeats into a single summary. The first occurrence is printed immediately, subsequent identical messages are suppressed and counted, and once the message has been quiet for the configured number of seconds a summary line is emitted::
+
+    logger.add(sys.stderr, dedup=1.0)
+
+    for _ in range(100):
+        logger.error("Database connection failed")
+
+    # Prints:
+    #   Database connection failed
+    #   Database connection failed (repeated 99 times).
+
+Because deduplication relies on in-memory timers to detect the period of silence, it cannot be combined with ``enqueue=True`` together with a multiprocessing ``context`` (a ``ValueError`` is raised in that case).
+
+Both options can also be configured :ref:`through environment variables <env>` (``LOGURU_THROTTLE`` and ``LOGURU_DEDUP``).
+
 .. _configuring-loguru-as-lib-or-app:
 
 Configuring Loguru to be used by a library or an application
