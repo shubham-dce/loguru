@@ -142,6 +142,8 @@ class BasicHandlerConfig(TypedDict, total=False):
     diagnose: bool
     enqueue: bool
     catch: bool
+    queue_size: int
+    queue_drop_level: Union[str, int]
 
 class FileHandlerConfig(TypedDict, total=False):
     sink: Union[str, PathLikeStr]
@@ -154,6 +156,8 @@ class FileHandlerConfig(TypedDict, total=False):
     diagnose: bool
     enqueue: bool
     catch: bool
+    queue_size: int
+    queue_drop_level: Union[str, int]
     rotation: Optional[
         Union[
             str,
@@ -187,6 +191,8 @@ class AsyncHandlerConfig(TypedDict, total=False):
     diagnose: bool
     enqueue: bool
     catch: bool
+    queue_size: int
+    queue_drop_level: Union[str, int]
     context: Optional[Union[str, BaseContext]]
     loop: Optional[AbstractEventLoop]
 
@@ -215,7 +221,9 @@ class Logger:
         diagnose: bool = ...,
         enqueue: bool = ...,
         context: Optional[Union[str, BaseContext]] = ...,
-        catch: bool = ...
+        catch: bool = ...,
+        queue_size: int = ...,
+        queue_drop_level: Union[str, int] = ...,
     ) -> int: ...
     @overload
     def add(
@@ -231,6 +239,8 @@ class Logger:
         diagnose: bool = ...,
         enqueue: bool = ...,
         catch: bool = ...,
+        queue_size: int = ...,
+        queue_drop_level: Union[str, int] = ...,
         context: Optional[Union[str, BaseContext]] = ...,
         loop: Optional[AbstractEventLoop] = ...
     ) -> int: ...
@@ -249,6 +259,8 @@ class Logger:
         enqueue: bool = ...,
         context: Optional[Union[str, BaseContext]] = ...,
         catch: bool = ...,
+        queue_size: int = ...,
+        queue_drop_level: Union[str, int] = ...,
         rotation: Optional[
             Union[
                 str,

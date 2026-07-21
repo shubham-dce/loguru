@@ -5,6 +5,7 @@ import os
 import threading
 from contextlib import contextmanager
 from threading import Thread
+from queue import Full
 
 from ._colorizer import Colorizer
 from ._locks_machinery import create_handler_lock
@@ -42,6 +43,8 @@ class Handler:
         serialize,
         enqueue,
         multiprocessing_context,
+        queue_size,
+        queue_drop_level,
         error_interceptor,
         exception_formatter,
         id_,
@@ -57,6 +60,8 @@ class Handler:
         self._serialize = serialize
         self._enqueue = enqueue
         self._multiprocessing_context = multiprocessing_context
+        self._queue_size = queue_size
+        self._queue_drop_level = queue_drop_level
         self._error_interceptor = error_interceptor
         self._exception_formatter = exception_formatter
         self._id = id_
@@ -89,14 +94,13 @@ class Handler:
                 self._decolorized_format = self._formatter.strip()
 
         if self._enqueue:
-            if self._multiprocessing_context is None:
-                self._queue = multiprocessing.SimpleQueue()
-                self._confirmation_event = multiprocessing.Event()
-                self._confirmation_lock = multiprocessing.Lock()
+            ctx = self._multiprocessing_context if self._multiprocessing_context else multiprocessing
+            if self._queue_size > 0:
+                self._queue = ctx.Queue(maxsize=self._queue_size)
             else:
-                self._queue = self._multiprocessing_context.SimpleQueue()
-                self._confirmation_event = self._multiprocessing_context.Event()
-                self._confirmation_lock = self._multiprocessing_context.Lock()
+                self._queue = ctx.SimpleQueue()
+            self._confirmation_event = ctx.Event()
+            self._confirmation_lock = ctx.Lock()
             self._queue_lock = create_handler_lock()
             self._owner_process_pid = os.getpid()
             self._thread = Thread(
@@ -201,7 +205,16 @@ class Handler:
                 if self._stopped:
                     return
                 if self._enqueue:
-                    self._queue.put(str_record)
+                    if self._queue_size > 0:
+                        try:
+                            self._queue.put(str_record, block=False)
+                        except Full:
+                            if record["level"].no < self._queue_drop_level:
+                                # Drop the message when its severity is below the drop level.
+                                return
+                            self._queue.put(str_record)
+                    else:
+                        self._queue.put(str_record)
                 else:
                     self._sink.write(str_record)
         except Exception:

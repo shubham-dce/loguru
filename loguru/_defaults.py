@@ -45,6 +45,8 @@ LOGURU_DIAGNOSE = env("LOGURU_DIAGNOSE", bool, True)
 LOGURU_ENQUEUE = env("LOGURU_ENQUEUE", bool, False)
 LOGURU_CONTEXT = env("LOGURU_CONTEXT", str, None)
 LOGURU_CATCH = env("LOGURU_CATCH", bool, True)
+LOGURU_QUEUE_SIZE = env("LOGURU_QUEUE_SIZE", int, 0)  # 0 means the queue is unbounded.
+LOGURU_QUEUE_DROP_LEVEL = env("LOGURU_QUEUE_DROP_LEVEL", str, "ERROR")
 
 LOGURU_TRACE_NO = env("LOGURU_TRACE_NO", int, 5)
 LOGURU_TRACE_COLOR = env("LOGURU_TRACE_COLOR", str, "<cyan><bold>")

@@ -2,6 +2,7 @@ import pickle
 import re
 import sys
 import time
+import threading
 
 import pytest
 
@@ -292,3 +293,134 @@ def test_logging_not_unpicklable_exception(exception_value):
     assert type_ is ValueError
     assert value is None
     assert traceback_ is None
+
+# ---- Bounded Queue Tests ----
+
+def test_queue_size_default_is_unbounded():
+    received = []
+    release = threading.Event()
+
+    def sink(message):
+        release.wait()  # Freeze the writer so that messages pile up in the queue.
+        received.append(message)
+
+    logger.add(sink, format="{message}", enqueue=True)
+
+    for i in range(20):
+        logger.info(str(i))
+
+    release.set()  # Let the worker (sink) start appending the messages to "received".
+    logger.complete()  # Ensure all enqueued messages are processed and the queue is empty.
+
+    assert len(received) == 20  # Nothing dropped.
+    
+
+def test_queue_size_bounds_the_queue_and_drops_low_level_messages():
+    received = []
+    release = threading.Event()
+
+    def sink(message):
+        release.wait()  # Block on the first message until the release flag is set.
+        received.append(message)
+
+    # Queue capacity = 2.
+    logger.add(sink, format="{message}", enqueue=True, queue_size=2)
+
+    logger.info("0")
+    time.sleep(0.05)  # Allow time for "0" to be dequeued and passed to the sink.
+
+    # All below the default drop level: only 2 fit in the queue, the rest are dropped.
+    for i in range(1, 20):
+        logger.info(str(i))
+
+    release.set()  # Wake up the worker thread.
+    logger.complete()
+
+    # "received" must be ["0\n", "1\n", "2\n"].
+    assert [message.strip() for message in received] == ["0", "1", "2"]
+
+
+def test_fatal_messages_are_never_dropped_even_when_queue_is_full():
+    received = []
+    release = threading.Event()
+
+    def sink(message):
+        release.wait()
+        received.append(message)
+
+    logger.add(sink, format="{message}", enqueue=True, queue_size=1)
+
+    logger.info("filler")  # Held by the worker thread.
+    time.sleep(0.05)
+
+    logger.info("stored-1")  # Stored in the queue.
+    time.sleep(0.05)
+
+    # Queue already at max capacity: dropped since DEBUG is below the default ERROR drop level.
+    logger.debug("dropped-1")
+    time.sleep(0.05)
+
+    result = {}
+
+    def send_critical():
+        logger.critical("must-arrive")
+        result["returned"] = True
+
+    # Run send_critical on a separate thread so the main thread does not block and the test proceeds.
+    blocked_thread = threading.Thread(target=send_critical)
+    blocked_thread.start()
+    time.sleep(0.05)
+
+    assert blocked_thread.is_alive()
+    assert "returned" not in result
+
+    release.set()
+    blocked_thread.join(timeout=2)
+
+    assert not blocked_thread.is_alive()
+    logger.complete()
+
+    assert [message.strip() for message in received] == ["filler", "stored-1", "must-arrive"]
+
+def test_custom_queue_drop_level():
+    received = []
+    release = threading.Event()
+
+    def sink(message):
+        release.wait()
+        received.append(message)
+
+    logger.add(sink, format="{message}", enqueue=True, queue_size=1, queue_drop_level="CRITICAL")
+
+    logger.info("filler")
+    time.sleep(0.05)
+
+    logger.debug("stored-1")
+    time.sleep(0.05)
+
+    logger.error("dropped-1")  # Dropped as the queue is full and ERROR is below CRITICAL.
+    time.sleep(0.05)
+
+    release.set()
+    logger.complete()
+
+    assert [message.strip() for message in received] == ["filler", "stored-1"]
+
+@pytest.mark.parametrize("queue_size", [-1, -10])
+def test_invalid_queue_size_value(queue_size):
+    with pytest.raises(
+        ValueError, match=r"^Invalid queue size value, it should be a positive integer, not: -\d+$"
+    ):
+        logger.add(lambda m: None, enqueue=True, queue_size=queue_size)
+
+@pytest.mark.parametrize("queue_size", [4.3, object(), "2"])
+def test_invalid_queue_size_type(queue_size):
+    with pytest.raises(TypeError):
+        logger.add(lambda m: None, enqueue=True, queue_size=queue_size)
+
+
+def test_unknown_queue_drop_level(writer):
+    with pytest.raises(ValueError, match=r"^Level 'foo' does not exist$"):
+        logger.add(writer, enqueue=True, queue_size=1, queue_drop_level="foo")
+
+
