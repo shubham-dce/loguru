@@ -284,6 +284,8 @@ class Logger:
         enqueue=_defaults.LOGURU_ENQUEUE,
         context=_defaults.LOGURU_CONTEXT,
         catch=_defaults.LOGURU_CATCH,
+        queue_size=_defaults.LOGURU_QUEUE_SIZE,
+        queue_drop_level=_defaults.LOGURU_QUEUE_DROP_LEVEL,
         **kwargs
     ):
         r"""Add a handler sending log messages to a sink adequately configured.
@@ -317,7 +319,8 @@ class Logger:
         enqueue : |bool|, optional
             Whether the messages to be logged should first pass through a multiprocessing-safe queue
             before reaching the sink. This is useful while logging to a file through multiple
-            processes. This also has the advantage of making logging calls non-blocking.
+            processes. This also has the advantage of making logging calls non-blocking. The queue
+            is unbounded by default, but can be capped using ``queue_size`` and ``queue_drop_level``.
         context : |multiprocessing.Context| or |str|, optional
             A context object or name that will be used for all tasks involving internally the
             |multiprocessing| module, in particular when ``enqueue=True``. If ``None``, the default
@@ -326,6 +329,19 @@ class Logger:
             Whether errors occurring while sink handles logs messages should be automatically
             caught. If ``True``, an exception message is displayed on |sys.stderr| but the exception
             is not propagated to the caller, preventing your app to crash.
+        queue_size : |int|, optional
+            The maximum number of messages that the internal queue can hold when ``enqueue=True``.
+            If ``0`` (the default), the queue is unbounded and grows as needed. If a positive
+            integer, the queue is bounded to that many messages, which caps memory usage when logs
+            are produced faster than the sink can consume them. Once the queue is full, incoming
+            messages are handled according to ``queue_drop_level``. This has no effect unless
+            ``enqueue=True``.
+        queue_drop_level : |int| or |str|, optional
+            The severity level controlling which messages may be dropped once a bounded queue is
+            full. Messages below this level are silently discarded to keep logging non-blocking,
+            while messages at or above this level block until room becomes available in the queue
+            (thus never being lost). This has no effect unless ``enqueue=True`` and ``queue_size``
+            is greater than ``0``.
         **kwargs
             Additional parameters that are only valid to configure a coroutine or file sink (see
             below).
@@ -1031,6 +1047,25 @@ class Logger:
                 "not: '%s'" % type(context).__name__
             )
 
+        if not isinstance(queue_size, int) or isinstance(queue_size, bool):
+            raise TypeError(
+                "Invalid queue size, it should be an integer, not: '%s'" % type(queue_size).__name__
+            )
+        
+        if queue_size < 0:
+            raise ValueError(
+                "Invalid queue size value, it should be a positive integer, not: %d" % queue_size
+            )
+
+        if isinstance(queue_drop_level, str):
+            queue_drop_levelno = self.level(queue_drop_level).no
+        elif isinstance(queue_drop_level, int):
+            queue_drop_levelno = queue_drop_level
+        else:
+            raise TypeError(
+                "Invalid queue drop level, it should be an integer or a string, not: '%s'" % type(queue_drop_level).__name__
+            )
+
         with self._core.lock:
             exception_formatter = ExceptionFormatter(
                 colorize=colorize,
@@ -1052,6 +1087,8 @@ class Logger:
                 serialize=serialize,
                 enqueue=enqueue,
                 multiprocessing_context=context,
+                queue_size=queue_size,
+                queue_drop_level=queue_drop_levelno,
                 id_=handler_id,
                 error_interceptor=error_interceptor,
                 exception_formatter=exception_formatter,
