@@ -200,6 +200,18 @@ class LevelConfig(TypedDict, total=False):
 
 ActivationConfig = Tuple[Optional[str], bool]
 
+class Transaction(ContextManager[Transaction]):
+    @property
+    def is_active(self) -> bool: ...
+    def commit(self) -> None: ...
+    def rollback(self) -> None: ...
+    def __exit__(
+        self,
+        type: Optional[Type[BaseException]],
+        value: Optional[BaseException],
+        traceback: Optional[TracebackType],
+    ) -> Optional[bool]: ...
+
 class Logger:
     @overload
     def add(
@@ -301,6 +313,7 @@ class Logger:
     ) -> Logger: ...
     def bind(__self, **kwargs: Any) -> Logger: ...  # noqa: N805
     def contextualize(__self, **kwargs: Any) -> Contextualizer: ...  # noqa: N805
+    def transaction(self) -> Transaction: ...
     def patch(self, patcher: PatcherFunction) -> Logger: ...
     @overload
     def level(self, name: str) -> Level: ...
