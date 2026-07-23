@@ -10,16 +10,13 @@ A :class:`RecordStore` is used as a sink to write records, while :func:`read_rec
 
 import pickle
 import traceback as traceback_module
-from collections import namedtuple
 from os import PathLike
 
 from ._handler import Message
 from ._logger import Core, Logger
 
 
-class StoredException(
-    namedtuple("StoredException", ("type", "value", "traceback", "rendered"))  # noqa: PYI024
-):
+class StoredException:
     """A picklable snapshot of an exception attached to a stored record.
 
     Live traceback objects cannot be pickled and some exception values are not picklable either, so
@@ -37,6 +34,12 @@ class StoredException(
     rendered :
         The fully formatted traceback as a string, or ``None`` if it could not be rendered.
     """
+
+    def __init__(self, type, value, traceback, rendered):
+        self.type = type
+        self.value = value
+        self.traceback = traceback
+        self.rendered = rendered
 
     def __repr__(self):
         return "(type=%r, value=%r, traceback=%r)" % (self.type, self.value, self.traceback)

@@ -1,14 +1,17 @@
 from datetime import datetime, timedelta
 
+import pytest
+
 from loguru import logger
 from loguru._replay import RecordStore, read_records, replay
 
 
-def test_record_store_round_trip_preserves_the_record(tmp_path):
-    
-    store_path = tmp_path / "app.replay"
+@pytest.fixture(autouse=True)
+def store_path(tmp_path):
+    return tmp_path / "app.replay"
 
-    
+
+def test_record_store_round_trip_preserves_the_record(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}")
     logger.bind(user_id=42, request_id="abc-123").info("user logged in")
     logger.remove(sink_id)
@@ -27,10 +30,7 @@ def test_record_store_round_trip_preserves_the_record(tmp_path):
     assert isinstance(record["elapsed"], timedelta)
 
 
-def test_read_records_yields_the_exact_formatted_text_too(tmp_path):
-    
-    store_path = tmp_path / "app.replay"
-
+def test_read_records_yields_the_exact_formatted_text_too(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{level} {message}")
     logger.info("hello")
     logger.remove(sink_id)
@@ -40,9 +40,7 @@ def test_read_records_yields_the_exact_formatted_text_too(tmp_path):
     assert entry.record["message"] == "hello"
 
 
-def test_record_store_preserves_the_exception_as_far_as_pickling_allows(tmp_path):
-    
-    store_path = tmp_path / "app.replay"
+def test_record_store_preserves_the_exception_as_far_as_pickling_allows(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}", catch=False)
 
     try:
@@ -70,9 +68,7 @@ def test_record_store_preserves_the_exception_as_far_as_pickling_allows(tmp_path
 
 # test regarding dispatch
 
-def test_replay_reformats_using_the_format_given_at_replay_time(tmp_path):
-    store_path = tmp_path / "app.replay"
-
+def test_replay_reformats_using_the_format_given_at_replay_time(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}")
     logger.info("hello")
     logger.remove(sink_id)
@@ -83,8 +79,7 @@ def test_replay_reformats_using_the_format_given_at_replay_time(tmp_path):
 
     assert dispatched == ["INFO : hello\n"]
 
-def test_replay_dispatches_to_any_sink_type(tmp_path):
-    store_path = tmp_path / "app.replay"
+def test_replay_dispatches_to_any_sink_type(tmp_path, store_path):
     output_path = tmp_path / "replayed.log"
 
     sink_id = logger.add(RecordStore(store_path), format="{message}")
@@ -95,9 +90,7 @@ def test_replay_dispatches_to_any_sink_type(tmp_path):
 
     assert output_path.read_text() == "hello\n"
 
-def test_replay_applies_filter_to_select_records(tmp_path):
-    store_path = tmp_path / "app.replay"
-    
+def test_replay_applies_filter_to_select_records(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}")
     logger.bind(important=True).info("keep me")
     logger.bind(important=False).info("skip me")
@@ -109,9 +102,7 @@ def test_replay_applies_filter_to_select_records(tmp_path):
 
     assert dispatched == ["keep me\n", "keep me too\n"]
 
-def test_replay_returns_the_number_of_records_read(tmp_path):
-    store_path = tmp_path / "app.replay"
-
+def test_replay_returns_the_number_of_records_read(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}")
     logger.info("one")
     logger.info("two")
@@ -122,8 +113,7 @@ def test_replay_returns_the_number_of_records_read(tmp_path):
 
     assert count == 3
 
-def test_replay_degrades_exceptions_gracefully_instead_of_crashing(tmp_path):
-    store_path = tmp_path/"app.replay"
+def test_replay_degrades_exceptions_gracefully_instead_of_crashing(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}", catch=False)
 
     try:
@@ -146,8 +136,7 @@ class Unpicklable:
     def __reduce__(self): 
         raise TypeError("cannot pickle Unpicklable")
     
-def test_record_store_keeps_the_record_even_extra_contains_unpicklable_value(tmp_path):
-    store_path = tmp_path / "app.replay"
+def test_record_store_keeps_the_record_even_extra_contains_unpicklable_value(store_path):
     sink_id = logger.add(RecordStore(store_path), format="{message}", catch=False)
 
     logger.bind(user_id=12, connection=Unpicklable()).info("hello")
@@ -161,10 +150,9 @@ def test_record_store_keeps_the_record_even_extra_contains_unpicklable_value(tmp
     assert record["extra"]["user_id"] == 12
     assert "Unpicklable" in repr(record["extra"]["connection"])
 
-def test_read_records_stops_cleanly_at_a_truncated_trailing_entry(tmp_path):
+def test_read_records_stops_cleanly_at_a_truncated_trailing_entry(store_path):
     import pickle
 
-    store_path = tmp_path / "app.replay"
     sink_id = logger.add(RecordStore(store_path), format="{message}")
     logger.info("one")
     logger.info("two")
@@ -181,10 +169,9 @@ def test_read_records_stops_cleanly_at_a_truncated_trailing_entry(tmp_path):
 
     assert [entry.record["message"] for entry in records] == ["one", "two"]
 
-def test_replay_handles_a_custom_level_when_colorizing(tmp_path):
+def test_replay_handles_a_custom_level_when_colorizing(store_path):
     logger.level("CUSTOM_LEVEL", no=25, color="<blue>")
 
-    store_path = tmp_path / "app.replay"
     sink_id = logger.add(RecordStore(store_path), format="{message}")
     logger.log("CUSTOM_LEVEL", "custom message")
     logger.remove(sink_id)
