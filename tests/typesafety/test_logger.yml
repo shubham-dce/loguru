@@ -207,6 +207,18 @@
   out: |
     main:5: note: Revealed type is "loguru.Contextualizer"
 
+- case: transaction
+  main: |
+    from loguru import logger
+    transaction = logger.transaction()
+    with transaction as txn:
+      logger.info("Message")
+      txn.commit()
+      txn.rollback()
+    reveal_type(transaction)
+  out: |
+    main:7: note: Revealed type is "loguru.Transaction"
+
 - case: level_get
   main: |
     from loguru import logger

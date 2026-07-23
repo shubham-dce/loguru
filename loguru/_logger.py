@@ -10,6 +10,7 @@
 .. |catch| replace:: :meth:`~Logger.catch()`
 .. |bind| replace:: :meth:`~Logger.bind()`
 .. |contextualize| replace:: :meth:`~Logger.contextualize()`
+.. |transaction| replace:: :meth:`~Logger.transaction()`
 .. |patch| replace:: :meth:`~Logger.patch()`
 .. |opt| replace:: :meth:`~Logger.opt()`
 .. |log| replace:: :meth:`~Logger.log()`
@@ -123,6 +124,7 @@ from ._handler import Handler
 from ._locks_machinery import create_logger_lock
 from ._recattrs import RecordException, RecordFile, RecordLevel, RecordProcess, RecordThread
 from ._simple_sinks import AsyncSink, CallableSink, StandardSink, StreamSink
+from ._transaction import Transaction, get_current_transaction
 
 if sys.version_info >= (3, 6):
     from collections.abc import AsyncGenerator
@@ -1562,6 +1564,74 @@ class Logger:
             with __self._core.lock:
                 context.reset(token)
 
+    def transaction(self):
+        """Buffer log messages inside a ``with`` block and commit or discard them atomically.
+
+        This returns a transaction object to be used as a context manager. While the ``with`` block
+        is active, every message logged from the same execution context is captured into an
+        in-memory buffer instead of being immediately sent to the handlers. When the block exits
+        normally, the buffered messages are committed, meaning they are dispatched to the handlers
+        all at once. If an exception propagates out of the block, the messages are rolled back
+        instead, meaning they are discarded and never reach the handlers.
+
+        This is useful to log the steps of an operation optimistically while it runs, yet keep the
+        logs only if the whole operation succeeds (for example, avoiding a trail of partial logs
+        when a request ultimately fails and is retried).
+
+        The buffering is isolated per execution context: it relies on |contextvars| so that
+        concurrent threads and asynchronous tasks each observe their own transaction (or none)
+        rather than a shared global state. A task created with |loop.create_task| while a
+        transaction is active inherits it, since the context is copied at task-creation time.
+
+        Transactions can be nested. Committing a nested transaction does not flush its messages to
+        the handlers directly, it promotes them to the enclosing transaction instead. Consequently,
+        rolling back an outer transaction also discards the messages of any inner transaction that
+        was previously committed into it.
+
+        The returned object also exposes |transaction| methods for explicit control:
+
+        - ``commit()`` resolves the transaction early, keeping the messages buffered so far.
+        - ``rollback()`` resolves the transaction early, discarding the buffered messages.
+
+        Once resolved (either automatically on block exit or explicitly), a transaction can't be
+        resolved again. Messages logged after an explicit resolution are no longer buffered by it.
+
+        The messages are dispatched to the handlers registered at commit time, not at the time each
+        message was logged. Per-handler level filtering is therefore applied as usual, and handlers
+        added or removed during the block are taken into account when the transaction is committed.
+
+        Returns
+        -------
+        :term:`context manager`
+            A context manager that buffers logged messages, then commits them to the handlers on
+            clean exit or discards them if an exception occurred.
+
+        Examples
+        --------
+        >>> logger.add(sys.stderr, format="{message}")
+        >>> with logger.transaction():
+        ...     logger.info("This message is buffered.")
+        ...     logger.info("It will be logged once the block exits without error.")
+        ...
+        This message is buffered.
+        It will be logged once the block exits without error.
+
+        >>> try:
+        ...     with logger.transaction():
+        ...         logger.info("This message will never be logged.")
+        ...         raise ValueError("Something went wrong.")
+        ... except ValueError:
+        ...     pass  # Nothing was logged: the transaction was rolled back.
+
+        >>> with logger.transaction() as transaction:
+        ...     logger.info("This message will be logged.")
+        ...     transaction.rollback()  # Explicitly discard the buffered messages.
+        ...     logger.info("This message is logged immediately (outside the transaction).")
+        ...
+        This message is logged immediately (outside the transaction).
+        """
+        return Transaction(self._core)
+
     def patch(self, patcher):
         """Attach a function to modify the record dict created by each logging call.
 
@@ -2187,6 +2257,15 @@ class Logger:
 
         for patcher in patchers:
             patcher(log_record)
+
+        # If a transaction is active in the current context, buffer the fully-prepared entry into
+        # it instead of dispatching to the handlers now. The buffered entries are flushed (or
+        # discarded) later when the transaction is committed (or rolled back). See
+        # ``Logger.transaction()``.
+        transaction = get_current_transaction()
+        if transaction is not None:
+            transaction.record((log_record, level_id, from_decorator, raw, colored_message))
+            return
 
         for handler in core.handlers.values():
             handler.emit(log_record, level_id, from_decorator, raw, colored_message)
