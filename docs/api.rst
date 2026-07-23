@@ -8,6 +8,7 @@ API Reference
    :includehidden:
 
    api/logger.rst
+   api/replay.rst
    api/type_hints.rst
 
 
@@ -46,5 +47,13 @@ API Reference
     * :meth:`~loguru._logger.Logger.critical`
     * :meth:`~loguru._logger.Logger.log`
     * :meth:`~loguru._logger.Logger.exception`
+
+* Log replay
+
+    * :class:`~loguru._replay.RecordStore`
+    * :func:`~loguru._replay.read_records`
+    * :func:`~loguru._replay.replay`
+    * :class:`~loguru._replay.StoredException`
+    * :class:`~loguru._replay.UnpicklableValue`
 
 * :ref:`type-hints`

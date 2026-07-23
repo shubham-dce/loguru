@@ -10,10 +10,11 @@ import sys as _sys
 from . import _defaults
 from ._logger import Core as _Core
 from ._logger import Logger as _Logger
+from ._replay import RecordStore, StoredException, UnpicklableValue, read_records, replay
 
 __version__ = "0.7.3"
 
-__all__ = ["logger"]
+__all__ = ["RecordStore", "StoredException", "UnpicklableValue", "logger", "read_records", "replay"]
 
 logger = _Logger(
     core=_Core(),

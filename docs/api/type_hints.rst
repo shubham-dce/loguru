@@ -76,6 +76,10 @@ listed here and might be useful to type hint your code:
 - ``RecordProcess``: the ``record["process"]`` with ``id`` and ``name`` attributes.
 - ``RecordException``: the ``record["exception"]`` with ``type``, ``value`` and ``traceback``
   attributes.
+- ``StoredException``: the picklable ``record["exception"]`` snapshot found in replayed records
+  (with ``type``, ``value``, ``traceback`` and ``rendered`` attributes).
+- ``UnpicklableValue``: the placeholder used in ``record["extra"]`` of replayed records for values
+  that could not be pickled.
 
 If that is not enough, one can also use the |loguru-mypy|_ library developed by `@kornicameister`_.
 Plugin can be installed separately using::

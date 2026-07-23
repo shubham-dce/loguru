@@ -3,6 +3,7 @@ from asyncio import AbstractEventLoop
 from datetime import datetime, time, timedelta
 from logging import Handler
 from multiprocessing.context import BaseContext
+from traceback import TracebackException
 from types import TracebackType
 from typing import (
     Any,
@@ -11,6 +12,7 @@ from typing import (
     Dict,
     Generator,
     Generic,
+    Iterable,
     List,
     NamedTuple,
     NewType,
@@ -120,6 +122,22 @@ class Message(str):
 
 class Writable(Protocol):
     def write(self, message: Message) -> Any: ...
+
+class StoredException(NamedTuple):
+    type: Optional[Type[BaseException]]
+    value: Optional[BaseException]
+    traceback: Optional[TracebackException]
+    rendered: Optional[str]
+
+class UnpicklableValue:
+    repr: str
+    def __init__(self, value_repr: str) -> None: ...
+
+class RecordStore:
+    def __init__(self, path: Union[str, PathLikeStr]) -> None: ...
+    def write(self, message: Message) -> None: ...
+    def flush(self) -> None: ...
+    def stop(self) -> None: ...
 
 FilterDict = Dict[Optional[str], Union[str, int, bool]]
 FilterFunction = Callable[[Record], bool]
@@ -396,5 +414,16 @@ class Logger:
     def log(__self, __level: Union[int, str], __message: Any) -> None: ...  # noqa: N805
     def start(self, *args: Any, **kwargs: Any) -> int: ...
     def stop(self, *args: Any, **kwargs: Any) -> None: ...
+
+def read_records(path: Union[str, PathLikeStr]) -> Generator[Message, None, None]: ...
+def replay(
+    source: Union[str, PathLikeStr, Iterable[Message]],
+    sink: Union[TextIO, Writable, Callable[[Message], None], Handler, str, PathLikeStr],
+    *,
+    format: Union[str, FormatFunction] = ...,
+    filter: Optional[Union[str, FilterFunction, FilterDict]] = ...,
+    level: Union[str, int] = ...,
+    **kwargs: Any
+) -> int: ...
 
 logger: Logger
