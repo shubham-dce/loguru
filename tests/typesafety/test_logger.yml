@@ -138,6 +138,13 @@
   out: |
     main:5: note: Revealed type is "typing.Awaitable[None]"
 
+- case: await_completion_with_timeout
+  main: |
+    from loguru import logger
+    awaitable = logger.complete(timeout=1.5)
+    async def func() -> None:
+      await awaitable
+
 - case: catch_as_decorator_with_parentheses
   main: |
     from loguru import logger

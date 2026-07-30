@@ -21,6 +21,7 @@
 .. |Any| replace:: :obj:`~typing.Any`
 .. |str| replace:: :class:`str`
 .. |int| replace:: :class:`int`
+.. |float| replace:: :class:`float`
 .. |bool| replace:: :class:`bool`
 .. |tuple| replace:: :class:`tuple`
 .. |namedtuple| replace:: :func:`namedtuple<collections.namedtuple>`
@@ -103,6 +104,7 @@ import logging
 import re
 import sys
 import threading
+import time
 import warnings
 from collections import namedtuple
 from inspect import isclass, iscoroutinefunction, isgeneratorfunction
@@ -1114,7 +1116,7 @@ class Logger:
 
                 handler.stop()
 
-    def complete(self):
+    def complete(self, timeout=None):
         """Wait for the end of enqueued messages and asynchronous tasks scheduled by handlers.
 
         This method proceeds in two steps: first it waits for all logging messages added to handlers
@@ -1129,6 +1131,15 @@ class Logger:
         |asyncio.run| or |loop.run_until_complete| to ensure all asynchronous logging messages are
         processed. The function |asyncio.get_running_loop| is called beforehand, only tasks
         scheduled in the same loop that the current one will be awaited by the method.
+
+        Parameters
+        ----------
+        timeout : |float|, optional
+            Max number of seconds to wait for enqueued handlers to finish processing. Defaults
+            to ``None``, which waits forever (the old behavior). If a sink is stuck and doesn't
+            finish in time, ``complete()`` gives up and returns instead of hanging the app on
+            shutdown. With multiple enqueued handlers the timeout is a total budget, not
+            per-handler.
 
         Returns
         -------
@@ -1164,13 +1175,24 @@ class Logger:
         >>> process.join()
         Message sent from the child
         """
+        if timeout is not None and timeout < 0:
+            raise ValueError(
+                "The 'timeout' parameter should be a positive number, not: %r" % timeout
+            )
+
         tasks = []
+        deadline = time.monotonic() + timeout if timeout is not None else None
 
         with self._core.lock:
             handlers = self._core.handlers.copy()
             for handler in handlers.values():
-                handler.complete_queue()
-                tasks.extend(handler.tasks_to_complete())
+                # recompute what's left each time so the deadline is shared across handlers,
+                # not reset per handler
+                left = None if deadline is None else max(0, deadline - time.monotonic())
+                handler.complete_queue(timeout=left)
+
+                left = None if deadline is None else max(0, deadline - time.monotonic())
+                tasks.extend(handler.tasks_to_complete(timeout=left))
 
         class AwaitableCompleter:
             def __await__(self):
