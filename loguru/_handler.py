@@ -222,21 +222,41 @@ class Handler:
 
             self._sink.stop()
 
-    def complete_queue(self):
+    def complete_queue(self, timeout=None):
+        # timeout=None keeps old behavior (block forever). Otherwise wait at most
+        # `timeout` seconds and give up if the worker doesn't confirm in time.
         if not self._enqueue:
-            return
+            return True
 
         with self._confirmation_lock:
             self._queue.put(True)
-            self._confirmation_event.wait()
-            self._confirmation_event.clear()
+            ok = self._confirmation_event.wait(timeout)
+            if ok:
+                self._confirmation_event.clear()
+            return ok
 
-    def tasks_to_complete(self):
+    def tasks_to_complete(self, timeout=None):
         if self._enqueue and self._owner_process_pid != os.getpid():
             return []
-        lock = self._queue_lock if self._enqueue else self._protected_lock()
-        with lock:
+
+        if not self._enqueue:
+            with self._protected_lock():
+                return self._sink.tasks_to_complete()
+
+        # Careful here: if the writer thread is stuck inside the sink, it's holding
+        # this lock. A plain `with self._queue_lock` would hang just as badly as the
+        # thing we're trying to fix, so it needs its own timeout.
+        got_lock = (
+            self._queue_lock.acquire(timeout=timeout)
+            if timeout is not None
+            else self._queue_lock.acquire()
+        )
+        if not got_lock:
+            return []
+        try:
             return self._sink.tasks_to_complete()
+        finally:
+            self._queue_lock.release()
 
     def update_format(self, level_id):
         if not self._colorize or self._is_formatter_dynamic:
